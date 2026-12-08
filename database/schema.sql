@@ -1,5 +1,8 @@
--- SHOPORA MySQL Schema
-CREATE DATABASE IF NOT EXISTS shopora CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+-- SHOPORA MySQL 8 Production Schema
+CREATE DATABASE IF NOT EXISTS shopora
+  CHARACTER SET utf8mb4
+  COLLATE utf8mb4_unicode_ci;
+
 USE shopora;
 
 CREATE TABLE IF NOT EXISTS users (
@@ -15,9 +18,10 @@ CREATE TABLE IF NOT EXISTS users (
     last_otp_sent_at BIGINT,
     reset_token_hash VARCHAR(128),
     reset_token_expires_at BIGINT,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-);
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_users_email (email)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS products (
     id VARCHAR(80) PRIMARY KEY,
@@ -36,8 +40,11 @@ CREATE TABLE IF NOT EXISTS products (
     sizes_json VARCHAR(500),
     stock INT NOT NULL DEFAULT 20,
     description TEXT,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_products_category (category),
+    INDEX idx_products_price (price),
+    INDEX idx_products_subcategory (subcategory)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS orders (
     id VARCHAR(64) PRIMARY KEY,
@@ -57,8 +64,10 @@ CREATE TABLE IF NOT EXISTS orders (
     payment_method VARCHAR(60) NOT NULL,
     payment_status VARCHAR(60) NOT NULL,
     status VARCHAR(60) NOT NULL DEFAULT 'Order Placed',
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_orders_created_at (created_at),
+    INDEX idx_orders_customer_email (customer_email)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS order_items (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
@@ -71,5 +80,6 @@ CREATE TABLE IF NOT EXISTS order_items (
     size VARCHAR(40),
     color VARCHAR(60),
     image LONGTEXT,
+    INDEX idx_order_items_order_id (order_id),
     CONSTRAINT fk_order_items_order FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE
-);
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

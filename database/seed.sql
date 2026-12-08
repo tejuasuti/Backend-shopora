@@ -40,3 +40,20 @@ INSERT IGNORE INTO products (id, name, brand, category, subcategory, style, audi
 INSERT IGNORE INTO products (id, name, brand, category, subcategory, style, audience_json, price, original_price, rating, reviews, image, color, sizes_json, stock, description) VALUES ('daily-tote', 'Daily Carry Tote', 'OBJECTS', 'Accessories', 'Bags', 'Casual', NULL, 1599, 2499, 4.5, 37, 'https://images.pexels.com/photos/13131123/pexels-photo-13131123.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=1200&w=1000', 'Forest', '["One size"]', 40, 'Structured heavy canvas tote with genuine leather handles, interior padded laptop divider, and magnetic closure.');
 INSERT IGNORE INTO products (id, name, brand, category, subcategory, style, audience_json, price, original_price, rating, reviews, image, color, sizes_json, stock, description) VALUES ('minimal-leather-watch', 'Chronometer 40mm Minimal Watch', 'OBJECTS', 'Accessories', 'Watches', 'Formal', NULL, 4999, 7999, 4.9, 58, 'https://images.unsplash.com/photo-1524805444758-089113d48a6d?auto=compress&cs=tinysrgb&w=900', 'Silver / Tan', '["One size"]', 15, 'Surgical grade 316L stainless steel case with sapphire crystal glass and interchangeable vegetable-tanned leather band.');
 INSERT IGNORE INTO products (id, name, brand, category, subcategory, style, audience_json, price, original_price, rating, reviews, image, color, sizes_json, stock, description) VALUES ('sunglasses-aviator', 'Handmade Acetate Sunglasses', 'FORM', 'Accessories', 'Other', 'Casual', NULL, 2899, 4299, 4.7, 44, 'https://images.unsplash.com/photo-1511499767150-a48a237f0083?auto=compress&cs=tinysrgb&w=900', 'Tortoise', '["One size"]', 25, 'Custom Italian acetate frame fitted with polarized UV400 lenses and 5-barrel German hinges.');
+
+INSERT IGNORE INTO orders (id, customer_name, customer_email, customer_phone, delivery_full_name, delivery_mobile, delivery_address, delivery_city, delivery_state, delivery_pincode, subtotal, delivery_charge, discount, total, payment_method, payment_status, status)
+VALUES
+  ('SHP-240821', 'Alex Morgan', 'alex.morgan@email.com', '+91 98765 43210', 'Alex Morgan', '+91 98765 43210', 'Flat 402, Green Glen Residency, Outer Ring Road', 'Bengaluru', 'Karnataka', '560103', 4098, 0, 0, 4098, 'UPI', 'Paid', 'Delivered'),
+  ('SHP-241105', 'Alex Morgan', 'alex.morgan@email.com', '+91 98765 43210', 'Alex Morgan', '+91 98765 43210', 'Flat 402, Green Glen Residency, Outer Ring Road', 'Bengaluru', 'Karnataka', '560103', 3299, 0, 0, 3299, 'Credit Card', 'Paid', 'Shipped');
+
+INSERT INTO order_items (order_id, product_id, product_name, brand, price, quantity, size, color, image)
+SELECT 'SHP-240821', 'linen-overshirt', 'The Linen Overshirt', 'AUREL', 2499, 1, 'L', 'Sand', 'https://images.unsplash.com/photo-1654463313125-20ac01f54613?crop=entropy&cs=srgb&fm=jpg&q=85&w=900'
+WHERE NOT EXISTS (SELECT 1 FROM order_items WHERE order_id = 'SHP-240821' AND product_id = 'linen-overshirt');
+
+INSERT INTO order_items (order_id, product_id, product_name, brand, price, quantity, size, color, image)
+SELECT 'SHP-240821', 'daily-tote', 'Daily Carry Tote', 'OBJECTS', 1599, 1, 'One size', 'Forest', 'https://images.pexels.com/photos/13131123/pexels-photo-13131123.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=1200&w=1000'
+WHERE NOT EXISTS (SELECT 1 FROM order_items WHERE order_id = 'SHP-240821' AND product_id = 'daily-tote');
+
+INSERT INTO order_items (order_id, product_id, product_name, brand, price, quantity, size, color, image)
+SELECT 'SHP-241105', 'olive-midi', 'Olive Column Dress', 'NOMA', 3299, 1, 'M', 'Olive', 'https://images.pexels.com/photos/9489282/pexels-photo-9489282.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=1000&w=800'
+WHERE NOT EXISTS (SELECT 1 FROM order_items WHERE order_id = 'SHP-241105' AND product_id = 'olive-midi');

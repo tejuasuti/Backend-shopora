@@ -9,6 +9,7 @@ public class OrderItem {
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
+    @Column(name = "id")
     private Long dbId;
 
     @ManyToOne(fetch = FetchType.LAZY)
