@@ -149,10 +149,15 @@ public class ChatAssistantService {
         }
 
         String cleanNums = q.replace(",", "");
-        Matcher underMatcher = Pattern.compile("(?:under|below|less than|within|upto|up to|max|budget)\\s*(?:of|is)?\\s*₹?\\s*(\\d{2,6})").matcher(cleanNums);
+        Matcher underMatcher = Pattern.compile("(?:under|below|less than|within|upto|up to|max|budget)\\s*(?:of|is)?\\s*(?:rs\\.?|inr|₹)?\\s*(\\d{2,6})").matcher(cleanNums);
         if (underMatcher.find()) {
             next.put("minBudget", 0);
             next.put("maxBudget", Integer.parseInt(underMatcher.group(1)));
+        }
+        Matcher bareNumMatcher = Pattern.compile("^(?:rs\\.?|inr|₹)?\\s*(\\d{2,6})$").matcher(cleanNums.trim());
+        if (!underMatcher.find(0) && bareNumMatcher.find()) {
+            next.put("minBudget", 0);
+            next.put("maxBudget", Integer.parseInt(bareNumMatcher.group(1)));
         }
 
         for (String color : KNOWN_COLORS) {
