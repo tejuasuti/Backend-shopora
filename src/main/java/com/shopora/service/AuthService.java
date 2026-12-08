@@ -4,6 +4,8 @@ import com.shopora.dto.AuthDtos.*;
 import com.shopora.entity.User;
 import com.shopora.repository.UserRepository;
 import com.shopora.security.JwtService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -14,11 +16,12 @@ import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.HexFormat;
 import java.util.Map;
-import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 
 @Service
 public class AuthService {
+
+    private static final Logger log = LoggerFactory.getLogger(AuthService.class);
 
     private static final long OTP_EXPIRY_MS = 5 * 60 * 1000L; // 5 minutes
     private static final long RESEND_COOLDOWN_MS = 60 * 1000L; // 60 seconds
@@ -52,9 +55,13 @@ public class AuthService {
 
         // Strict email lookup: never compare email against username/name
         User user = userRepository.findByEmailIgnoreCase(normalizedEmail)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid email or password."));
+                .orElseThrow(() -> {
+                    log.warn("Login rejected: no account found for submitted email.");
+                    return new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid email or password.");
+                });
 
         if (!passwordEncoder.matches(req.password(), user.getPasswordHash())) {
+            log.warn("Login rejected: password mismatch for user id={}", user.getId());
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid email or password.");
         }
 
@@ -93,11 +100,11 @@ public class AuthService {
     public Map<String, Object> forgotPassword(ForgotPasswordRequest req) {
         String email = normalizeEmail(req.email());
         enforceResendCooldown(email);
-        issueOtpIfRegistered(email);
+        issueAndSendOtp(email);
 
         return Map.of(
                 "success", true,
-                "message", "A verification code has been sent to your registered email.",
+                "message", "OTP has been sent to your registered email address.",
                 "expiresInSeconds", OTP_EXPIRY_MS / 1000,
                 "resendCooldownSeconds", RESEND_COOLDOWN_MS / 1000
         );
@@ -106,11 +113,11 @@ public class AuthService {
     public Map<String, Object> resendOtp(ResendOtpRequest req) {
         String email = normalizeEmail(req.email());
         enforceResendCooldown(email);
-        issueOtpIfRegistered(email);
+        issueAndSendOtp(email);
 
         return Map.of(
                 "success", true,
-                "message", "A verification code has been sent to your registered email.",
+                "message", "OTP has been sent to your registered email address.",
                 "expiresInSeconds", OTP_EXPIRY_MS / 1000,
                 "resendCooldownSeconds", RESEND_COOLDOWN_MS / 1000
         );
@@ -204,7 +211,7 @@ public class AuthService {
 
         return Map.of(
                 "success", true,
-                "message", "Your password has been changed successfully."
+                "message", "Password Reset Successfully"
         );
     }
 
@@ -226,21 +233,24 @@ public class AuthService {
         }
     }
 
-    private void issueOtpIfRegistered(String email) {
-        long now = System.currentTimeMillis();
-        cooldownTracker.put(email, now);
+    private void issueAndSendOtp(String email) {
+        User user = userRepository.findByEmailIgnoreCase(email)
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND,
+                        "No registered account found for this email address. Please create an account first."
+                ));
 
-        Optional<User> opt = userRepository.findByEmailIgnoreCase(email);
-        if (opt.isEmpty()) {
-            // Do not reveal whether the email address is registered
-            return;
-        }
+        emailService.ensureSmtpConfigured();
 
-        User user = opt.get();
         int code = 100000 + secureRandom.nextInt(900000);
         String otp = String.valueOf(code);
 
-        // Invalidate previous OTP and any prior reset authorization
+        // Send email first so failed SMTP delivery does not invalidate previous valid state or lock cooldown
+        emailService.sendOtpEmail(user.getEmail(), otp, user.getName());
+
+        long now = System.currentTimeMillis();
+        cooldownTracker.put(email, now);
+
         user.setOtpHash(passwordEncoder.encode(otp));
         user.setOtpExpiresAt(now + OTP_EXPIRY_MS);
         user.setOtpUsed(false);
@@ -249,8 +259,6 @@ public class AuthService {
         user.setResetTokenHash(null);
         user.setResetTokenExpiresAt(null);
         userRepository.save(user);
-
-        emailService.sendOtpEmail(user.getEmail(), otp, user.getName());
     }
 
     private String normalizeEmail(String email) {
