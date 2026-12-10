@@ -32,6 +32,17 @@ public class User {
     @Column(name = "session_version", nullable = false, columnDefinition = "bigint default 0")
     private long sessionVersion;
 
+    @Column(name = "cart_json", columnDefinition = "TEXT")
+    private String cartJson;
+
+    @Column(name = "wishlist_json", columnDefinition = "TEXT")
+    private String wishlistJson;
+
+    public String getCartJson() { return cartJson; }
+    public void setCartJson(String cartJson) { this.cartJson = cartJson; }
+    public String getWishlistJson() { return wishlistJson; }
+    public void setWishlistJson(String wishlistJson) { this.wishlistJson = wishlistJson; }
+
     public Role getRole() { return role; }
     public void setRole(Role role) { this.role = role; }
     public long getSessionVersion() { return sessionVersion; }

@@ -67,6 +67,17 @@ public class Order {
     @Column(nullable = false, length = 60)
     private String status = "Order Placed";
 
+    @Column(name = "razorpay_order_id", length = 80, unique = true)
+    private String razorpayOrderId;
+
+    @Column(name = "razorpay_payment_id", length = 84, unique = true)
+    private String razorpayPaymentId;
+
+    public String getRazorpayOrderId() { return razorpayOrderId; }
+    public void setRazorpayOrderId(String razorpayOrderId) { this.razorpayOrderId = razorpayOrderId; }
+    public String getRazorpayPaymentId() { return razorpayPaymentId; }
+    public void setRazorpayPaymentId(String razorpayPaymentId) { this.razorpayPaymentId = razorpayPaymentId; }
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt = Instant.now();
 

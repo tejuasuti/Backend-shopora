@@ -1,5 +1,6 @@
 package com.shopora.service;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.shopora.entity.Order;
 import com.shopora.entity.OrderItem;
 import com.shopora.entity.User;
@@ -22,12 +23,17 @@ public class OrderService {
     private final UserRepository users;
     private final ProductRepository products;
     private final ProductService productService;
+    private final ShoppingListService shoppingLists;
+    private final RazorpayGateway razorpay;
 
-    public OrderService(OrderRepository orderRepository, UserRepository users, ProductRepository products, ProductService productService) {
+    public OrderService(OrderRepository orderRepository, UserRepository users, ProductRepository products,
+                        ProductService productService, ShoppingListService shoppingLists, RazorpayGateway razorpay) {
         this.orderRepository = orderRepository;
         this.users = users;
         this.products = products;
         this.productService = productService;
+        this.shoppingLists = shoppingLists;
+        this.razorpay = razorpay;
     }
 
     public List<Map<String, Object>> getCustomerOrders(String email) {
@@ -48,9 +54,28 @@ public class OrderService {
 
     @Transactional
     public Map<String, Object> createOrder(Map<String, Object> body, String email) {
-        User user = customer(email);
+        User user = users.lockByEmail(email)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Sign in to continue."));
+        var requestId = body.get("requestId");
+        String orderId = "SHP-" + (requestId == null ? UUID.randomUUID() : orderRequestId(requestId, user));
+        String method = required(body, "paymentMethod", 60);
+        boolean online = RazorpayGateway.METHOD.equals(method);
+        if (!online && !"Cash on Delivery".equals(method)) throw invalid("Select a supported payment method.");
+        var previous = orderRepository.findById(orderId);
+        if (previous.isPresent()) {
+            if (!method.equals(previous.get().getPaymentMethod())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "This checkout already uses another payment method.");
+            }
+            return toDto(previous.get());
+        }
+        if (online) {
+            razorpay.requireEnabled();
+            if (orderRepository.existsByCustomerIdAndPaymentMethodAndPaymentStatus(user.getId(), method, RazorpayGateway.PENDING)) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "Resume your pending Razorpay payment from My Orders.");
+            }
+        }
         Order order = new Order();
-        order.setId("SHP-" + UUID.randomUUID());
+        order.setId(orderId);
         order.setCustomerId(user.getId());
         order.setCustomerName(user.getName());
         order.setCustomerEmail(user.getEmail());
@@ -67,9 +92,9 @@ public class OrderService {
             throw invalid("Enter a valid delivery phone number and six-digit PIN code.");
         }
 
-        if (!"Cash on Delivery".equals(body.get("paymentMethod"))) throw invalid("Select Cash on Delivery.");
-        order.setPaymentMethod("Cash on Delivery");
-        order.setPaymentStatus("Pending COD");
+        order.setPaymentMethod(method);
+        order.setPaymentStatus(online ? RazorpayGateway.PENDING : "Pending COD");
+        if (online) order.setStatus(RazorpayGateway.PENDING);
 
         if (!(body.get("items") instanceof List<?> items) || items.isEmpty() || items.size() > 100) {
             throw invalid("Enter between 1 and 100 cart lines.");
@@ -77,7 +102,7 @@ public class OrderService {
         Map<String, Product> stock = new TreeMap<>();
         for (Object line : items) {
             if (!(line instanceof Map<?, ?> item)) throw invalid("Invalid cart item.");
-            stock.put(required(item, "id", 64), null);
+            stock.put(required(item, "id", 80), null);
         }
         stock.replaceAll((id, unused) -> products.lockById(id)
                 .filter(product -> product.getPrice() > 0)
@@ -86,7 +111,7 @@ public class OrderService {
         long subtotal = 0;
         for (Object line : items) {
             Map<?, ?> request = (Map<?, ?>) line;
-            Product product = stock.get(required(request, "id", 64));
+            Product product = stock.get(required(request, "id", 80));
             if (!(request.get("quantity") instanceof Integer quantity) || quantity < 1 || quantity > 99) {
                 throw invalid("Enter a quantity from 1 to 99.");
             }
@@ -117,8 +142,74 @@ public class OrderService {
         order.setDeliveryCharge(subtotal >= 3000 ? 0 : 99);
         order.setDiscount(subtotal > 5000 ? 500 : 0);
         order.setTotal((int) subtotal + order.getDeliveryCharge() - order.getDiscount());
+        if (online) {
+            order.setRazorpayOrderId(razorpay.createOrder(order.getId(), order.getTotal()));
+        }
         orderRepository.save(order);
+        if (!online) shoppingLists.removePurchased(user, order.getItems());
         return toDto(order);
+    }
+
+    @Transactional(readOnly = true)
+    public Map<String, Object> razorpayCheckout(String id, String email) {
+        razorpay.requireEnabled();
+        Order order = customerOrder(id, email);
+        if (!RazorpayGateway.METHOD.equals(order.getPaymentMethod())) throw invalid("This order does not use Razorpay.");
+        if ("Paid".equals(order.getPaymentStatus())) return Map.of("order", toDto(order));
+        return Map.of("order", toDto(order), "keyId", razorpay.keyId(), "gatewayOrderId", order.getRazorpayOrderId(),
+                "amount", RazorpayGateway.amountInPaise(order.getTotal()), "currency", "INR");
+    }
+
+    @Transactional(readOnly = true)
+    public String razorpayOrderId(String id, String email) {
+        Order order = customerOrder(id, email);
+        if (!RazorpayGateway.METHOD.equals(order.getPaymentMethod())) throw invalid("This order does not use Razorpay.");
+        return order.getRazorpayOrderId();
+    }
+
+    private Order customerOrder(String id, String email) {
+        String customerId = customer(email).getId();
+        return orderRepository.findById(id).filter(order -> customerId.equals(order.getCustomerId()))
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Order not found."));
+    }
+
+    @Transactional
+    public Map<String, Object> confirmRazorpayPayment(String gatewayOrderId, JsonNode payment) {
+        var reference = orderRepository.findByRazorpayOrderId(gatewayOrderId).orElse(null);
+        if (reference == null) return Map.of(); // Ignore payments for other apps using the same Razorpay account.
+        User user = users.lockByEmail(reference.getCustomerEmail()).orElseThrow();
+        Order order = orderRepository.lockById(reference.getId()).orElseThrow();
+        String paymentId = payment.path("id").asText();
+        if (!paymentId.matches("pay_[A-Za-z0-9]{1,80}") || !gatewayOrderId.equals(payment.path("order_id").asText())
+                || !"INR".equals(payment.path("currency").asText())
+                || payment.path("amount").asLong(-1) != RazorpayGateway.amountInPaise(order.getTotal())) {
+            throw invalid("Razorpay payment does not match this order.");
+        }
+        if ("Paid".equals(order.getPaymentStatus())) {
+            if (!paymentId.equals(order.getRazorpayPaymentId())) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "A different payment was already recorded.");
+            }
+            return toDto(order);
+        }
+        if (!"captured".equals(payment.path("status").asText())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Payment has not been captured yet. Check My Orders shortly.");
+        }
+        order.setRazorpayPaymentId(paymentId);
+        order.setPaymentStatus("Paid");
+        order.setStatus("Order Placed");
+        shoppingLists.removePurchased(user, order.getItems());
+        return toDto(order);
+    }
+
+    private UUID orderRequestId(Object value, User user) {
+        if (!(value instanceof String text)) throw invalid("Invalid checkout reference.");
+        try {
+            UUID reference = UUID.fromString(text);
+            return UUID.nameUUIDFromBytes((user.getId() + ":" + reference)
+                    .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        } catch (IllegalArgumentException ex) {
+            throw invalid("Invalid checkout reference.");
+        }
     }
 
     private String required(Map<?, ?> body, String key, int max) {
@@ -136,6 +227,9 @@ public class OrderService {
     public Map<String, Object> updateOrderStatus(String orderId, Map<String, Object> body) {
         Order order = orderRepository.lockById(orderId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Order not found"));
+        if (RazorpayGateway.PENDING.equals(order.getPaymentStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Fulfillment is locked until Razorpay captures payment.");
+        }
         if (body.get("status") != null) {
             String status = String.valueOf(body.get("status"));
             if (!Set.of("Order Placed", "Packed", "Shipped", "Out for Delivery", "Delivered", "Cancelled", "Processing").contains(status)) {

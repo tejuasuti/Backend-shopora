@@ -54,7 +54,9 @@ public class SecurityConfig {
             JwtAuthenticationFilter jwtFilter
     ) throws Exception {
         http
-                .csrf(csrf -> csrf.requireCsrfProtectionMatcher(request ->
+                .csrf(csrf -> csrf
+                        .ignoringRequestMatchers("/api/payments/razorpay/webhook")
+                        .requireCsrfProtectionMatcher(request ->
                         !List.of("GET", "HEAD", "OPTIONS").contains(request.getMethod())
                                 && !"1".equals(request.getHeader("X-Shopora-Request"))))
                 .exceptionHandling(errors -> errors
@@ -67,8 +69,9 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/auth/login", "/api/auth/admin/login", "/api/auth/register",
                                 "/api/auth/forgot-password", "/api/auth/resend-otp", "/api/auth/verify-otp",
                                 "/api/auth/reset-password").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/payments/razorpay/webhook").permitAll()
                         .requestMatchers("/api/admin/**", "/api/upload", "/api/products/**", "/api/orders/*/status").hasRole("ADMIN")
-                        .requestMatchers("/api/orders", "/api/chat/**").hasRole("CUSTOMER")
+                        .requestMatchers("/api/orders", "/api/chat/**", "/api/customer/**", "/api/payments/razorpay/**").hasRole("CUSTOMER")
                         .requestMatchers("/api/auth/me", "/api/auth/logout", "/api/auth/change-password").authenticated()
                         .anyRequest().denyAll()
                 )
