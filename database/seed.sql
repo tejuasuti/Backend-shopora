@@ -1,8 +1,6 @@
 -- SHOPORA MySQL Seed Data
 USE shopora;
 
-INSERT IGNORE INTO users (id, name, email, phone, password_hash) VALUES ('user-1', 'Alex Morgan', 'alex.morgan@email.com', '+91 98765 43210', '$2b$10$e.3I9zFom78Xg15c5i7NXekBB3PtGhPAphmfAOcgd7.WBawL9gKpe');
-INSERT IGNORE INTO users (id, name, email, phone, password_hash) VALUES ('user-2', 'Demo Member', 'demo@shopora.com', '+91 98765 11111', '$2b$10$e.3I9zFom78Xg15c5i7NXekBB3PtGhPAphmfAOcgd7.WBawL9gKpe');
 
 INSERT IGNORE INTO products (id, name, brand, category, subcategory, style, audience_json, price, original_price, rating, reviews, image, color, sizes_json, stock, description) VALUES ('linen-overshirt', 'The Linen Overshirt', 'AUREL', 'Men', 'Shirts', 'Casual', NULL, 2499, 3999, 4.8, 42, 'https://images.unsplash.com/photo-1654463313125-20ac01f54613?crop=entropy&cs=srgb&fm=jpg&q=85&w=900', 'Sand', '["S","M","L","XL"]', 35, 'Crafted from breathable pure European linen with relaxed collar and horn-tone buttons. Designed for casual layering in warm weather.');
 INSERT IGNORE INTO products (id, name, brand, category, subcategory, style, audience_json, price, original_price, rating, reviews, image, color, sizes_json, stock, description) VALUES ('men-cotton-everyday-shirt', 'Classic Cotton Poplin Shirt', 'FORM', 'Men', 'Shirts', 'Casual', NULL, 899, 1499, 4.6, 64, 'https://images.unsplash.com/photo-1602810318383-e386cc2a3ccf?auto=compress&cs=tinysrgb&w=900', 'White', '["S","M","L","XL"]', 48, 'Crisp breathable 100% cotton poplin shirt tailored for everyday comfort and effortless styling.');

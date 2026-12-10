@@ -1,48 +1,19 @@
 package com.shopora.config;
 
-import com.shopora.entity.Order;
-import com.shopora.entity.OrderItem;
 import com.shopora.entity.Product;
-import com.shopora.entity.User;
-import com.shopora.repository.OrderRepository;
 import com.shopora.repository.ProductRepository;
-import com.shopora.repository.UserRepository;
 import org.springframework.boot.CommandLineRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.security.crypto.password.PasswordEncoder;
 
 @Configuration
 public class DataSeeder {
 
     @Bean
     public CommandLineRunner seedDatabase(
-            UserRepository userRepo,
-            ProductRepository productRepo,
-            OrderRepository orderRepo,
-            PasswordEncoder passwordEncoder
+            ProductRepository productRepo
     ) {
         return args -> {
-            if (userRepo.count() == 0) {
-                String defaultHash = passwordEncoder.encode("Shopora@123");
-
-                User u1 = new User();
-                u1.setId("user-1");
-                u1.setName("Alex Morgan");
-                u1.setEmail("alex.morgan@email.com");
-                u1.setPhone("+91 98765 43210");
-                u1.setPasswordHash(defaultHash);
-                userRepo.save(u1);
-
-                User u2 = new User();
-                u2.setId("user-2");
-                u2.setName("Demo Member");
-                u2.setEmail("demo@shopora.com");
-                u2.setPhone("+91 98765 11111");
-                u2.setPasswordHash(defaultHash);
-                userRepo.save(u2);
-            }
-
             if (productRepo.count() == 0) {
                 saveProd(productRepo, "linen-overshirt", "The Linen Overshirt", "AUREL", "Men", "Shirts", "Casual", null, 2499, 3999, 4.8, 42,
                         "https://images.unsplash.com/photo-1654463313125-20ac01f54613?crop=entropy&cs=srgb&fm=jpg&q=85&w=900",
@@ -194,83 +165,6 @@ public class DataSeeder {
                         "Custom Italian acetate frame fitted with polarized UV400 lenses.");
             }
 
-            if (orderRepo.count() == 0) {
-                Order o1 = new Order();
-                o1.setId("SHP-240821");
-                o1.setCustomerName("Alex Morgan");
-                o1.setCustomerEmail("alex.morgan@email.com");
-                o1.setCustomerPhone("+91 98765 43210");
-                o1.setDeliveryFullName("Alex Morgan");
-                o1.setDeliveryMobile("+91 98765 43210");
-                o1.setDeliveryAddress("Flat 402, Green Glen Residency, Outer Ring Road");
-                o1.setDeliveryCity("Bengaluru");
-                o1.setDeliveryState("Karnataka");
-                o1.setDeliveryPincode("560103");
-                o1.setSubtotal(4098);
-                o1.setDeliveryCharge(0);
-                o1.setDiscount(0);
-                o1.setTotal(4098);
-                o1.setPaymentMethod("UPI");
-                o1.setPaymentStatus("Paid");
-                o1.setStatus("Delivered");
-
-                OrderItem i1 = new OrderItem();
-                i1.setOrder(o1);
-                i1.setProductId("linen-overshirt");
-                i1.setProductName("The Linen Overshirt");
-                i1.setBrand("AUREL");
-                i1.setPrice(2499);
-                i1.setQuantity(1);
-                i1.setSize("L");
-                i1.setColor("Sand");
-                i1.setImage("https://images.unsplash.com/photo-1654463313125-20ac01f54613?crop=entropy&cs=srgb&fm=jpg&q=85&w=900");
-                o1.getItems().add(i1);
-
-                OrderItem i2 = new OrderItem();
-                i2.setOrder(o1);
-                i2.setProductId("daily-tote");
-                i2.setProductName("Daily Carry Tote");
-                i2.setBrand("OBJECTS");
-                i2.setPrice(1599);
-                i2.setQuantity(1);
-                i2.setSize("One size");
-                i2.setColor("Forest");
-                i2.setImage("https://images.pexels.com/photos/13131123/pexels-photo-13131123.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=1200&w=1000");
-                o1.getItems().add(i2);
-                orderRepo.save(o1);
-
-                Order o2 = new Order();
-                o2.setId("SHP-241105");
-                o2.setCustomerName("Alex Morgan");
-                o2.setCustomerEmail("alex.morgan@email.com");
-                o2.setCustomerPhone("+91 98765 43210");
-                o2.setDeliveryFullName("Alex Morgan");
-                o2.setDeliveryMobile("+91 98765 43210");
-                o2.setDeliveryAddress("Flat 402, Green Glen Residency, Outer Ring Road");
-                o2.setDeliveryCity("Bengaluru");
-                o2.setDeliveryState("Karnataka");
-                o2.setDeliveryPincode("560103");
-                o2.setSubtotal(3299);
-                o2.setDeliveryCharge(0);
-                o2.setDiscount(0);
-                o2.setTotal(3299);
-                o2.setPaymentMethod("Credit Card");
-                o2.setPaymentStatus("Paid");
-                o2.setStatus("Shipped");
-
-                OrderItem i3 = new OrderItem();
-                i3.setOrder(o2);
-                i3.setProductId("olive-midi");
-                i3.setProductName("Olive Column Dress");
-                i3.setBrand("NOMA");
-                i3.setPrice(3299);
-                i3.setQuantity(1);
-                i3.setSize("M");
-                i3.setColor("Olive");
-                i3.setImage("https://images.pexels.com/photos/9489282/pexels-photo-9489282.jpeg?auto=compress&cs=tinysrgb&dpr=2&h=1000&w=800");
-                o2.getItems().add(i3);
-                orderRepo.save(o2);
-            }
         };
     }
 

@@ -17,6 +17,7 @@
     <description>SHOPORA E-Commerce Backend (Java, Spring Boot, MySQL)</description>
 
     <properties>
+        <shopora.build.directory>${project.basedir}/target</shopora.build.directory>
         <java.version>17</java.version>
     </properties>
 
@@ -59,6 +60,7 @@
     </dependencies>
 
     <build>
+        <directory>${shopora.build.directory}</directory>
         <plugins>
             <plugin>
                 <groupId>org.springframework.boot</groupId>

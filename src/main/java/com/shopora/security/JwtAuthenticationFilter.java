@@ -1,58 +1,47 @@
 package com.shopora.security;
 
+import com.shopora.repository.UserRepository;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.security.core.userdetails.UserDetails;
-import org.springframework.security.core.userdetails.UserDetailsService;
-import org.springframework.security.web.authentication.WebAuthenticationDetailsSource;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
+import java.util.List;
 import java.util.Map;
 
 @Component
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
-
+    public static final String SESSION_COOKIE = "shopora_session";
     private final JwtService jwtService;
-    private final UserDetailsService userDetailsService;
+    private final UserRepository users;
 
-    public JwtAuthenticationFilter(JwtService jwtService, UserDetailsService userDetailsService) {
+    public JwtAuthenticationFilter(JwtService jwtService, UserRepository users) {
         this.jwtService = jwtService;
-        this.userDetailsService = userDetailsService;
+        this.users = users;
     }
 
     @Override
-    protected void doFilterInternal(
-            HttpServletRequest request,
-            HttpServletResponse response,
-            FilterChain filterChain
-    ) throws ServletException, IOException {
-        String authHeader = request.getHeader("Authorization");
-        if (authHeader != null && authHeader.startsWith("Bearer ")) {
-            String token = authHeader.substring(7).trim();
-            Map<String, Object> claims = jwtService.validateAndExtractClaims(token);
-            if (claims != null && SecurityContextHolder.getContext().getAuthentication() == null) {
-                Object emailObj = claims.get("email");
-                if (emailObj instanceof String email && !email.isBlank()) {
-                    try {
-                        UserDetails userDetails = userDetailsService.loadUserByUsername(email);
-                        UsernamePasswordAuthenticationToken authToken =
-                                new UsernamePasswordAuthenticationToken(
-                                        userDetails,
-                                        null,
-                                        userDetails.getAuthorities()
-                                );
-                        authToken.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
-                        SecurityContextHolder.getContext().setAuthentication(authToken);
-                    } catch (Exception ignored) {
-                        // Invalid user in token; continue unauthenticated
-                    }
+    protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response,
+                                    FilterChain filterChain) throws ServletException, IOException {
+        var cookies = request.getCookies();
+        if (cookies != null) {
+            for (var cookie : cookies) {
+                if (!SESSION_COOKIE.equals(cookie.getName())) continue;
+                Map<String, Object> claims = jwtService.validateAndExtractClaims(cookie.getValue());
+                if (claims != null && claims.get("sub") instanceof String id
+                        && claims.get("ver") instanceof Number version) {
+                    users.findById(id).filter(user -> user.getSessionVersion() == version.longValue())
+                            .ifPresent(user -> SecurityContextHolder.getContext().setAuthentication(
+                                    new UsernamePasswordAuthenticationToken(user.getEmail(), null,
+                                            List.of(new SimpleGrantedAuthority(user.getRole().name())))));
                 }
+                break;
             }
         }
         filterChain.doFilter(request, response);

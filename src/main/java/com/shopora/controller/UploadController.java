@@ -25,24 +25,49 @@ public class UploadController {
             return ResponseEntity.badRequest().body(Map.of("error", "No image data provided"));
         }
 
-        String ext = ".jpg";
-        String base64Part = raw;
-        if (raw.startsWith("data:image/")) {
-            int commaIdx = raw.indexOf(',');
-            if (commaIdx > 0) {
-                String meta = raw.substring(11, commaIdx);
-                String mimeExt = meta.split(";")[0].trim().toLowerCase();
-                ext = "." + ("jpeg".equals(mimeExt) ? "jpg" : mimeExt);
-                base64Part = raw.substring(commaIdx + 1);
+        int comma = raw.indexOf(',');
+        if (comma < 0 || raw.length() > 7_000_000) {
+            return ResponseEntity.badRequest().body(Map.of("error", "Select a JPEG or PNG under 5 MB."));
+        }
+        String format = switch (raw.substring(0, comma)) {
+            case "data:image/jpeg;base64" -> "jpg";
+            case "data:image/png;base64" -> "png";
+            default -> null;
+        };
+        if (format == null) return ResponseEntity.badRequest().body(Map.of("error", "Select a JPEG or PNG."));
+        byte[] bytes;
+        try {
+            bytes = Base64.getDecoder().decode(raw.substring(comma + 1));
+        } catch (IllegalArgumentException ex) {
+            return ResponseEntity.badRequest().body(Map.of("error", "Invalid image data."));
+        }
+        java.awt.image.BufferedImage image;
+        try (var input = javax.imageio.ImageIO.createImageInputStream(new java.io.ByteArrayInputStream(bytes))) {
+            var readers = javax.imageio.ImageIO.getImageReaders(input);
+            if (!readers.hasNext()) return ResponseEntity.badRequest().body(Map.of("error", "Invalid image data."));
+            var reader = readers.next();
+            try {
+                reader.setInput(input, true, true);
+                String actualFormat = reader.getFormatName();
+                if ((!format.equals("jpg") || !actualFormat.equalsIgnoreCase("jpeg"))
+                        && !format.equalsIgnoreCase(actualFormat) || bytes.length > 5_242_880
+                        || (long) reader.getWidth(0) * reader.getHeight(0) > 12_000_000) {
+                    return ResponseEntity.badRequest().body(Map.of("error", "Invalid image type or size."));
+                }
+                image = reader.read(0);
+            } finally {
+                reader.dispose();
             }
+        } catch (java.io.IOException ex) {
+            return ResponseEntity.badRequest().body(Map.of("error", "Invalid image data."));
         }
 
         Path dir = Paths.get(uploadDir).toAbsolutePath().normalize();
         Files.createDirectories(dir);
-
-        String filename = "product-" + System.currentTimeMillis() + "-" + UUID.randomUUID().toString().substring(0, 6) + ext;
-        byte[] bytes = Base64.getDecoder().decode(base64Part);
-        Files.write(dir.resolve(filename), bytes);
+        String filename = "product-" + UUID.randomUUID() + "." + format;
+        try (var output = Files.newOutputStream(dir.resolve(filename), java.nio.file.StandardOpenOption.CREATE_NEW)) {
+            if (!javax.imageio.ImageIO.write(image, format, output)) throw new java.io.IOException("Image encoder unavailable.");
+        }
 
         return ResponseEntity.ok(Map.of(
                 "success", true,

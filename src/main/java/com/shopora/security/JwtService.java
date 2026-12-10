@@ -27,6 +27,7 @@ public class JwtService {
     ) {
         if (configuredSecret != null && !configuredSecret.isBlank()) {
             this.secretBytes = configuredSecret.getBytes(StandardCharsets.UTF_8);
+            if (this.secretBytes.length < 32) throw new IllegalArgumentException("JWT_SECRET must be at least 32 bytes");
         } else {
             byte[] random = new byte[32];
             new SecureRandom().nextBytes(random);
@@ -35,7 +36,7 @@ public class JwtService {
         this.expirationMs = expirationMs;
     }
 
-    public String generateToken(String userId, String email, String name) {
+    public String generateToken(String userId, long sessionVersion) {
         try {
             long nowSec = System.currentTimeMillis() / 1000L;
             long expSec = (System.currentTimeMillis() + expirationMs) / 1000L;
@@ -43,8 +44,8 @@ public class JwtService {
             String headerJson = objectMapper.writeValueAsString(Map.of("alg", "HS256", "typ", "JWT"));
             Map<String, Object> claims = new HashMap<>();
             claims.put("sub", userId);
-            claims.put("email", email);
-            claims.put("name", name);
+            claims.put("ver", sessionVersion);
+            claims.put("iss", "shopora");
             claims.put("iat", nowSec);
             claims.put("exp", expSec);
             String payloadJson = objectMapper.writeValueAsString(claims);
@@ -76,12 +77,8 @@ public class JwtService {
             String payloadJson = new String(Base64.getUrlDecoder().decode(parts[1]), StandardCharsets.UTF_8);
             Map<String, Object> claims = objectMapper.readValue(payloadJson, new TypeReference<>() {});
             Object expObj = claims.get("exp");
-            if (expObj instanceof Number expNum) {
-                long nowSec = System.currentTimeMillis() / 1000L;
-                if (nowSec > expNum.longValue()) {
-                    return null;
-                }
-            }
+            if (!(expObj instanceof Number exp) || System.currentTimeMillis() / 1000L >= exp.longValue()
+                    || !"shopora".equals(claims.get("iss"))) return null;
             return claims;
         } catch (Exception e) {
             return null;

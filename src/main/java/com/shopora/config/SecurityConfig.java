@@ -1,18 +1,13 @@
 package com.shopora.config;
 
-import com.shopora.repository.UserRepository;
+import org.springframework.http.HttpMethod;
 import com.shopora.security.JwtAuthenticationFilter;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.security.authentication.AuthenticationManager;
-import org.springframework.security.config.annotation.authentication.configuration.AuthenticationConfiguration;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
-import org.springframework.security.core.userdetails.User;
-import org.springframework.security.core.userdetails.UserDetailsService;
-import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
@@ -22,7 +17,6 @@ import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.List;
 
 @Configuration
@@ -38,33 +32,15 @@ public class SecurityConfig {
     }
 
     @Bean
-    public UserDetailsService userDetailsService(UserRepository userRepository) {
-        return email -> {
-            String normalized = email == null ? "" : email.trim().toLowerCase();
-            com.shopora.entity.User u = userRepository.findByEmailIgnoreCase(normalized)
-                    .orElseThrow(() -> new UsernameNotFoundException("User not found"));
-            return User.withUsername(u.getEmail())
-                    .password(u.getPasswordHash())
-                    .authorities(Collections.emptyList())
-                    .build();
-        };
-    }
-
-    @Bean
-    public AuthenticationManager authenticationManager(AuthenticationConfiguration config) throws Exception {
-        return config.getAuthenticationManager();
-    }
-
-    @Bean
     public CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration cfg = new CorsConfiguration();
         List<String> origins = Arrays.stream(allowedOrigins.split(","))
                 .map(String::trim)
                 .filter(s -> !s.isEmpty())
                 .toList();
-        cfg.setAllowedOriginPatterns(origins);
+        cfg.setAllowedOrigins(origins);
         cfg.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
-        cfg.setAllowedHeaders(List.of("Authorization", "Content-Type"));
+        cfg.setAllowedHeaders(List.of("Content-Type", "X-Shopora-Request"));
         cfg.setAllowCredentials(true);
 
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
@@ -78,28 +54,32 @@ public class SecurityConfig {
             JwtAuthenticationFilter jwtFilter
     ) throws Exception {
         http
-                .csrf(csrf -> csrf.disable())
+                .csrf(csrf -> csrf.requireCsrfProtectionMatcher(request ->
+                        !List.of("GET", "HEAD", "OPTIONS").contains(request.getMethod())
+                                && !"1".equals(request.getHeader("X-Shopora-Request"))))
+                .exceptionHandling(errors -> errors
+                        .authenticationEntryPoint((req, res, ex) -> writeError(res, 401, "Sign in to continue."))
+                        .accessDeniedHandler((req, res, ex) -> writeError(res, 403, "Access denied.")))
                 .cors(cors -> cors.configurationSource(corsConfigurationSource()))
                 .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers(
-                                "/api/health",
-                                "/api/auth/login",
-                                "/api/auth/register",
-                                "/api/auth/forgot-password",
-                                "/api/auth/resend-otp",
-                                "/api/auth/verify-otp",
-                                "/api/auth/reset-password",
-                                "/api/products/**",
-                                "/api/orders/**",
-                                "/api/upload",
-                                "/api/chat/**",
-                                "/uploads/**"
-                        ).permitAll()
-                        .anyRequest().authenticated()
+                        .requestMatchers(HttpMethod.GET, "/api/health", "/api/products", "/api/products/search", "/uploads/**").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/auth/login", "/api/auth/admin/login", "/api/auth/register",
+                                "/api/auth/forgot-password", "/api/auth/resend-otp", "/api/auth/verify-otp",
+                                "/api/auth/reset-password").permitAll()
+                        .requestMatchers("/api/admin/**", "/api/upload", "/api/products/**", "/api/orders/*/status").hasRole("ADMIN")
+                        .requestMatchers("/api/orders", "/api/chat/**").hasRole("CUSTOMER")
+                        .requestMatchers("/api/auth/me", "/api/auth/logout", "/api/auth/change-password").authenticated()
+                        .anyRequest().denyAll()
                 )
                 .addFilterBefore(jwtFilter, UsernamePasswordAuthenticationFilter.class);
 
         return http.build();
+    }
+    private static void writeError(jakarta.servlet.http.HttpServletResponse response, int status, String message)
+            throws java.io.IOException {
+        response.setStatus(status);
+        response.setContentType("application/json");
+        response.getWriter().write("{\"error\":\"" + message + "\"}");
     }
 }

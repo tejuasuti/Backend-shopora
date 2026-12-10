@@ -11,6 +11,8 @@ CREATE TABLE IF NOT EXISTS users (
     email VARCHAR(190) NOT NULL UNIQUE,
     phone VARCHAR(40),
     password_hash VARCHAR(255) NOT NULL,
+    role VARCHAR(20) NOT NULL DEFAULT 'ROLE_CUSTOMER',
+    session_version BIGINT NOT NULL DEFAULT 0,
     otp_hash VARCHAR(255),
     otp_expires_at BIGINT,
     otp_used BOOLEAN NOT NULL DEFAULT FALSE,
@@ -48,6 +50,7 @@ CREATE TABLE IF NOT EXISTS products (
 
 CREATE TABLE IF NOT EXISTS orders (
     id VARCHAR(64) PRIMARY KEY,
+    customer_id VARCHAR(64),
     customer_name VARCHAR(120) NOT NULL,
     customer_email VARCHAR(190),
     customer_phone VARCHAR(40),

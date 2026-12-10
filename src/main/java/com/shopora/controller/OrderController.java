@@ -19,14 +19,14 @@ public class OrderController {
     }
 
     @GetMapping
-    public Map<String, Object> listOrders() {
-        List<Map<String, Object>> items = orderService.getAllOrders();
+    public Map<String, Object> listOrders(org.springframework.security.core.Authentication authentication) {
+        List<Map<String, Object>> items = orderService.getCustomerOrders(authentication.getName());
         return Map.of("items", items, "count", items.size());
     }
 
     @PostMapping
-    public ResponseEntity<Map<String, Object>> createOrder(@RequestBody Map<String, Object> body) {
-        Map<String, Object> order = orderService.createOrder(body);
+    public ResponseEntity<Map<String, Object>> createOrder(@RequestBody Map<String, Object> body, org.springframework.security.core.Authentication authentication) {
+        Map<String, Object> order = orderService.createOrder(body, authentication.getName());
         return ResponseEntity.status(HttpStatus.CREATED).body(Map.of("success", true, "order", order));
     }
 

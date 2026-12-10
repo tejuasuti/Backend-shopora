@@ -13,6 +13,12 @@ public class Order {
     @Column(length = 64)
     private String id;
 
+    @Column(name = "customer_id", length = 64)
+    private String customerId;
+
+    public String getCustomerId() { return customerId; }
+    public void setCustomerId(String customerId) { this.customerId = customerId; }
+
     @Column(name = "customer_name", nullable = false, length = 120)
     private String customerName;
 

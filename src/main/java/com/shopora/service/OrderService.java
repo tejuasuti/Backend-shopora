@@ -2,6 +2,11 @@ package com.shopora.service;
 
 import com.shopora.entity.Order;
 import com.shopora.entity.OrderItem;
+import com.shopora.entity.User;
+import com.shopora.entity.Product;
+import com.shopora.repository.UserRepository;
+import com.shopora.repository.ProductRepository;
+import org.springframework.transaction.annotation.Transactional;
 import com.shopora.repository.OrderRepository;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -14,8 +19,25 @@ public class OrderService {
 
     private final OrderRepository orderRepository;
 
-    public OrderService(OrderRepository orderRepository) {
+    private final UserRepository users;
+    private final ProductRepository products;
+    private final ProductService productService;
+
+    public OrderService(OrderRepository orderRepository, UserRepository users, ProductRepository products, ProductService productService) {
         this.orderRepository = orderRepository;
+        this.users = users;
+        this.products = products;
+        this.productService = productService;
+    }
+
+    public List<Map<String, Object>> getCustomerOrders(String email) {
+        return orderRepository.findByCustomerIdOrderByCreatedAtDesc(customer(email).getId())
+                .stream().map(this::toDto).toList();
+    }
+
+    private User customer(String email) {
+        return users.findByEmailIgnoreCase(email)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Sign in to continue."));
     }
 
     public List<Map<String, Object>> getAllOrders() {
@@ -24,70 +46,122 @@ public class OrderService {
                 .toList();
     }
 
-    @SuppressWarnings("unchecked")
-    public Map<String, Object> createOrder(Map<String, Object> body) {
+    @Transactional
+    public Map<String, Object> createOrder(Map<String, Object> body, String email) {
+        User user = customer(email);
         Order order = new Order();
-        String id = body.get("id") != null
-                ? String.valueOf(body.get("id"))
-                : "SHP-" + String.valueOf(System.currentTimeMillis()).substring(7);
-        order.setId(id);
-
-        Map<String, Object> customer = body.get("customer") instanceof Map<?, ?> m
-                ? (Map<String, Object>) m : Map.of();
-        Map<String, Object> addr = body.get("deliveryAddress") instanceof Map<?, ?> m
-                ? (Map<String, Object>) m : Map.of();
-
-        order.setCustomerName(String.valueOf(customer.getOrDefault("name", addr.getOrDefault("fullName", "Valued Customer"))));
-        order.setCustomerEmail(String.valueOf(customer.getOrDefault("email", body.getOrDefault("customer_email", "customer@shopora.com"))));
-        order.setCustomerPhone(String.valueOf(customer.getOrDefault("phone", addr.getOrDefault("mobile", ""))));
-
-        order.setDeliveryFullName(String.valueOf(addr.getOrDefault("fullName", order.getCustomerName())));
-        order.setDeliveryMobile(String.valueOf(addr.getOrDefault("mobile", order.getCustomerPhone())));
-        order.setDeliveryAddress(String.valueOf(addr.getOrDefault("address", "")));
-        order.setDeliveryCity(String.valueOf(addr.getOrDefault("city", "")));
-        order.setDeliveryState(String.valueOf(addr.getOrDefault("state", "")));
-        order.setDeliveryPincode(String.valueOf(addr.getOrDefault("pincode", "")));
-
-        order.setSubtotal(toInt(body.get("subtotal"), 0));
-        order.setDeliveryCharge(toInt(body.getOrDefault("deliveryCharge", body.get("delivery_charge")), 0));
-        order.setDiscount(toInt(body.get("discount"), 0));
-        order.setTotal(toInt(body.get("total"), 0));
-
-        String paymentMethod = String.valueOf(body.getOrDefault("paymentMethod", body.getOrDefault("payment_method", "Cash on Delivery")));
-        order.setPaymentMethod(paymentMethod);
-        order.setPaymentStatus(String.valueOf(body.getOrDefault("paymentStatus", paymentMethod.toLowerCase().contains("cash") ? "Pending COD" : "Paid")));
-        order.setStatus(String.valueOf(body.getOrDefault("status", "Order Placed")));
-
-        if (body.get("items") instanceof List<?> rawItems) {
-            for (Object obj : rawItems) {
-                if (obj instanceof Map<?, ?> itemMap) {
-                    OrderItem item = new OrderItem();
-                    item.setOrder(order);
-                    item.setProductId(itemMap.get("id") != null ? String.valueOf(itemMap.get("id")) : null);
-                    item.setProductName(String.valueOf(itemMap.get("name") != null ? itemMap.get("name") : "Item"));
-                    item.setBrand(itemMap.get("brand") != null ? String.valueOf(itemMap.get("brand")) : "SHOPORA");
-                    item.setPrice(toInt(itemMap.get("price"), 0));
-                    item.setQuantity(toInt(itemMap.get("quantity"), 1));
-                    item.setSize(itemMap.get("size") != null ? String.valueOf(itemMap.get("size")) : "M");
-                    item.setColor(itemMap.get("color") != null ? String.valueOf(itemMap.get("color")) : "Standard");
-                    item.setImage(itemMap.get("image") != null ? String.valueOf(itemMap.get("image")) : null);
-                    order.getItems().add(item);
-                }
-            }
+        order.setId("SHP-" + UUID.randomUUID());
+        order.setCustomerId(user.getId());
+        order.setCustomerName(user.getName());
+        order.setCustomerEmail(user.getEmail());
+        order.setCustomerPhone(user.getPhone());
+        if (!(body.get("deliveryAddress") instanceof Map<?, ?> addr)) throw invalid("Enter a delivery address.");
+        order.setDeliveryFullName(required(addr, "fullName", 120));
+        order.setDeliveryMobile(required(addr, "mobile", 40));
+        order.setDeliveryAddress(required(addr, "address", 500));
+        order.setDeliveryCity(required(addr, "city", 100));
+        order.setDeliveryState(required(addr, "state", 100));
+        order.setDeliveryPincode(required(addr, "pincode", 20));
+        if (!order.getDeliveryMobile().matches("[+0-9][0-9 ()-]{6,24}")
+                || !order.getDeliveryPincode().matches("[0-9]{6}")) {
+            throw invalid("Enter a valid delivery phone number and six-digit PIN code.");
         }
 
+        if (!"Cash on Delivery".equals(body.get("paymentMethod"))) throw invalid("Select Cash on Delivery.");
+        order.setPaymentMethod("Cash on Delivery");
+        order.setPaymentStatus("Pending COD");
+
+        if (!(body.get("items") instanceof List<?> items) || items.isEmpty() || items.size() > 100) {
+            throw invalid("Enter between 1 and 100 cart lines.");
+        }
+        Map<String, Product> stock = new TreeMap<>();
+        for (Object line : items) {
+            if (!(line instanceof Map<?, ?> item)) throw invalid("Invalid cart item.");
+            stock.put(required(item, "id", 64), null);
+        }
+        stock.replaceAll((id, unused) -> products.lockById(id)
+                .filter(product -> product.getPrice() > 0)
+                .orElseThrow(() -> invalid("A cart product is no longer available.")));
+
+        long subtotal = 0;
+        for (Object line : items) {
+            Map<?, ?> request = (Map<?, ?>) line;
+            Product product = stock.get(required(request, "id", 64));
+            if (!(request.get("quantity") instanceof Integer quantity) || quantity < 1 || quantity > 99) {
+                throw invalid("Enter a quantity from 1 to 99.");
+            }
+            if (product.getStock() < quantity) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "Insufficient stock for " + product.getName());
+            }
+            product.setStock(product.getStock() - quantity);
+            OrderItem item = new OrderItem();
+            item.setOrder(order);
+            item.setProductId(product.getId());
+            item.setProductName(product.getName());
+            item.setBrand(product.getBrand());
+            item.setPrice(product.getPrice());
+            item.setQuantity(quantity);
+            String size = required(request, "size", 40);
+            var availableSizes = productService.toDto(product).get("sizes");
+            if (availableSizes instanceof List<?> sizes && !sizes.isEmpty() && !sizes.contains(size)) {
+                throw invalid("Select an available size for " + product.getName() + ".");
+            }
+            item.setSize(size);
+            item.setColor(product.getColor());
+            item.setImage(product.getImage());
+            order.getItems().add(item);
+            subtotal += (long) product.getPrice() * quantity;
+        }
+        if (subtotal < 0 || subtotal > Integer.MAX_VALUE - 99) throw invalid("Order total exceeds the limit.");
+        order.setSubtotal((int) subtotal);
+        order.setDeliveryCharge(subtotal >= 3000 ? 0 : 99);
+        order.setDiscount(subtotal > 5000 ? 500 : 0);
+        order.setTotal((int) subtotal + order.getDeliveryCharge() - order.getDiscount());
         orderRepository.save(order);
         return toDto(order);
     }
 
+    private String required(Map<?, ?> body, String key, int max) {
+        if (!(body.get(key) instanceof String value) || value.isBlank() || value.strip().length() > max) {
+            throw invalid("Invalid " + key + ".");
+        }
+        return value.strip();
+    }
+
+    private ResponseStatusException invalid(String message) {
+        return new ResponseStatusException(HttpStatus.BAD_REQUEST, message);
+    }
+
+    @Transactional
     public Map<String, Object> updateOrderStatus(String orderId, Map<String, Object> body) {
-        Order order = orderRepository.findById(orderId)
+        Order order = orderRepository.lockById(orderId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Order not found"));
         if (body.get("status") != null) {
-            order.setStatus(String.valueOf(body.get("status")));
+            String status = String.valueOf(body.get("status"));
+            if (!Set.of("Order Placed", "Packed", "Shipped", "Out for Delivery", "Delivered", "Cancelled", "Processing").contains(status)) {
+                throw invalid("Invalid order status.");
+            }
+            if ("Cancelled".equals(order.getStatus()) && !"Cancelled".equals(status)) {
+                throw invalid("A cancelled order cannot be reopened.");
+            }
+            if ("Cancelled".equals(status) && !"Cancelled".equals(order.getStatus()) && order.getCustomerId() != null) {
+                if ("Paid".equals(order.getPaymentStatus()) || "Delivered".equals(order.getStatus())) {
+                    throw invalid("A paid or delivered order cannot be cancelled here.");
+                }
+                var quantities = new TreeMap<String, Integer>();
+                for (var item : order.getItems()) {
+                    quantities.merge(item.getProductId(), item.getQuantity(), Integer::sum);
+                }
+                quantities.forEach((id, quantity) -> products.lockById(id)
+                        .ifPresent(product -> product.setStock(Math.addExact(product.getStock(), quantity))));
+            }
+            order.setStatus(status);
         }
-        if (body.get("paymentStatus") != null) {
-            order.setPaymentStatus(String.valueOf(body.get("paymentStatus")));
+        if (Boolean.TRUE.equals(body.get("recordPayment"))) {
+            if (!"Delivered".equals(order.getStatus()) || !"Cash on Delivery".equals(order.getPaymentMethod())) {
+                throw invalid("Payment can be recorded for delivered Cash on Delivery orders.");
+            }
+            order.setPaymentStatus("Paid");
         }
         orderRepository.save(order);
         return toDto(order);
@@ -130,12 +204,4 @@ public class OrderService {
         return map;
     }
 
-    private int toInt(Object v, int fallback) {
-        if (v instanceof Number n) return n.intValue();
-        if (v != null) {
-            try { return Integer.parseInt(String.valueOf(v)); }
-            catch (NumberFormatException ignored) {}
-        }
-        return fallback;
-    }
 }

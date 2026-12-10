@@ -23,6 +23,20 @@ public class User {
     @Column(name = "password_hash", nullable = false, length = 255)
     private String passwordHash;
 
+    public enum Role { ROLE_CUSTOMER, ROLE_ADMIN }
+
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 20, columnDefinition = "varchar(20) default 'ROLE_CUSTOMER'")
+    private Role role = Role.ROLE_CUSTOMER;
+
+    @Column(name = "session_version", nullable = false, columnDefinition = "bigint default 0")
+    private long sessionVersion;
+
+    public Role getRole() { return role; }
+    public void setRole(Role role) { this.role = role; }
+    public long getSessionVersion() { return sessionVersion; }
+    public void revokeSessions() { sessionVersion++; }
+
     @Column(name = "otp_hash", length = 255)
     private String otpHash;
 

@@ -28,11 +28,12 @@ public class ProductService {
 
     public Map<String, Object> createProduct(Map<String, Object> body) {
         Product p = new Product();
-        String id = body.get("id") != null ? String.valueOf(body.get("id")) : "prod-" + System.currentTimeMillis();
+        validateProduct(body, true);
+        String id = "prod-" + UUID.randomUUID();
         p.setId(id);
         p.setName(String.valueOf(body.getOrDefault("name", "Untitled Piece")));
         p.setBrand(String.valueOf(body.getOrDefault("brand", "SHOPORA EDIT")));
-        p.setCategory(String.valueOf(body.getOrDefault("category", "Women")));
+        p.setCategory(String.valueOf(body.getOrDefault("category", "Women")).strip());
         p.setSubcategory(body.get("subcategory") != null ? String.valueOf(body.get("subcategory")) : null);
         p.setStyle(body.get("style") != null ? String.valueOf(body.get("style")) : "Casual");
         int price = toInt(body.get("price"), 1999);
@@ -54,13 +55,15 @@ public class ProductService {
         return toDto(p);
     }
 
+    @org.springframework.transaction.annotation.Transactional
     public Map<String, Object> updateProduct(String id, Map<String, Object> body) {
-        Product p = productRepository.findById(id)
+        validateProduct(body, false);
+        Product p = productRepository.lockById(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Product not found"));
 
         if (body.containsKey("name")) p.setName(String.valueOf(body.get("name")));
         if (body.containsKey("brand")) p.setBrand(String.valueOf(body.get("brand")));
-        if (body.containsKey("category")) p.setCategory(String.valueOf(body.get("category")));
+        if (body.containsKey("category")) p.setCategory(String.valueOf(body.get("category")).strip());
         if (body.containsKey("subcategory")) p.setSubcategory(String.valueOf(body.get("subcategory")));
         if (body.containsKey("style")) p.setStyle(String.valueOf(body.get("style")));
         if (body.containsKey("price")) p.setPrice(toInt(body.get("price"), p.getPrice()));
@@ -75,11 +78,49 @@ public class ProductService {
         return toDto(p);
     }
 
-    public void deleteProduct(String id) {
-        if (!productRepository.existsById(id)) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Product not found");
+    @org.springframework.transaction.annotation.Transactional
+    public List<Map<String, Object>> renameCategory(String source, String target) {
+        if (source == null || source.isBlank() || !validCategory(target)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Enter a valid category name.");
         }
-        productRepository.deleteById(id);
+        if (productRepository.renameCategory(source.strip(), target.strip()) == 0) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Category not found.");
+        }
+        return getAllProducts();
+    }
+
+    private boolean validCategory(Object value) {
+        return value instanceof String category && !category.isBlank() && category.strip().length() <= 80
+                && category.strip().matches("[\\p{L}\\p{N}][\\p{L}\\p{N} '&-]*");
+    }
+
+    private void validateProduct(Map<String, Object> body, boolean creating) {
+        if (creating || body.containsKey("name")) {
+            if (!(body.get("name") instanceof String name) || name.isBlank() || name.length() > 160) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Enter a product name.");
+            }
+        }
+        if (body.containsKey("category") && !validCategory(body.get("category"))) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Enter a valid category name.");
+        }
+        for (String field : List.of("price", "original", "stock")) {
+            if ((creating && field.equals("price") || body.containsKey(field))
+                    && (!(body.get(field) instanceof Integer value) || value < (field.equals("stock") ? 0 : 1)
+                        || value > 10_000_000)) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid product " + field + ".");
+            }
+        }
+        if (body.containsKey("image") && (!(body.get("image") instanceof String image)
+                || !image.matches("(?:https?://[^\\s]+|/uploads/[A-Za-z0-9._-]+)"))) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Enter an HTTP(S) image URL or upload an image.");
+        }
+    }
+
+    @org.springframework.transaction.annotation.Transactional
+    public void deleteProduct(String id) {
+        Product product = productRepository.lockById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Product not found"));
+        productRepository.delete(product);
     }
 
     public Map<String, Object> toDto(Product p) {

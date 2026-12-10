@@ -4,8 +4,6 @@ import com.shopora.dto.AuthDtos.*;
 import com.shopora.entity.User;
 import com.shopora.repository.UserRepository;
 import com.shopora.security.JwtService;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -16,12 +14,9 @@ import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.HexFormat;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 
 @Service
 public class AuthService {
-
-    private static final Logger log = LoggerFactory.getLogger(AuthService.class);
 
     private static final long OTP_EXPIRY_MS = 5 * 60 * 1000L; // 5 minutes
     private static final long RESEND_COOLDOWN_MS = 60 * 1000L; // 60 seconds
@@ -33,7 +28,7 @@ public class AuthService {
     private final JwtService jwtService;
     private final EmailService emailService;
     private final SecureRandom secureRandom = new SecureRandom();
-    private final Map<String, Long> cooldownTracker = new ConcurrentHashMap<>();
+    private final String dummyPasswordHash;
 
     public AuthService(
             UserRepository userRepository,
@@ -45,34 +40,31 @@ public class AuthService {
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
         this.emailService = emailService;
+        this.dummyPasswordHash = passwordEncoder.encode(java.util.UUID.randomUUID().toString());
     }
 
-    public AuthResponse login(LoginRequest req) {
+    public AuthResponse login(LoginRequest req, User.Role requiredRole) {
         String normalizedEmail = normalizeEmail(req.email());
         if (normalizedEmail.isEmpty() || req.password() == null || req.password().isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Please enter both your email and password.");
         }
 
-        // Strict email lookup: never compare email against username/name
-        User user = userRepository.findByEmailIgnoreCase(normalizedEmail)
-                .orElseThrow(() -> {
-                    log.warn("Login rejected: no account found for submitted email.");
-                    return new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid email or password.");
-                });
-
-        if (!passwordEncoder.matches(req.password(), user.getPasswordHash())) {
-            log.warn("Login rejected: password mismatch for user id={}", user.getId());
+        User user = userRepository.findByEmailIgnoreCase(normalizedEmail).orElse(null);
+        boolean matches = req.password().getBytes(StandardCharsets.UTF_8).length <= 72
+                && passwordEncoder.matches(req.password(), user == null ? dummyPasswordHash : user.getPasswordHash());
+        if (!matches || user == null || user.getRole() != requiredRole || requiresDemoPasswordReset(user)) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid email or password.");
         }
 
-        String token = jwtService.generateToken(user.getId(), user.getEmail(), user.getName());
+        String token = jwtService.generateToken(user.getId(), user.getSessionVersion());
         return new AuthResponse(true, token, toSummary(user), "Login successful.");
     }
 
     public AuthResponse register(RegisterRequest req) {
         String name = req.name() == null ? "" : req.name().trim();
         String email = normalizeEmail(req.email());
-        String phone = (req.phone() == null || req.phone().isBlank()) ? "+91 98765 00000" : req.phone().trim();
+        String phone = req.phone().trim();
+        validatePhone(phone);
 
         if (name.isEmpty() || email.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Please enter a valid name and email address.");
@@ -86,48 +78,56 @@ public class AuthService {
         }
 
         User user = new User();
-        user.setId("user-" + System.currentTimeMillis());
+        user.setId(java.util.UUID.randomUUID().toString());
         user.setName(name);
         user.setEmail(email);
         user.setPhone(phone);
         user.setPasswordHash(passwordEncoder.encode(req.password()));
-        userRepository.save(user);
+        try {
+            userRepository.saveAndFlush(user);
+        } catch (org.springframework.dao.DataIntegrityViolationException ex) {
+            if (userRepository.existsByEmailIgnoreCase(email)) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "An account with this email already exists.");
+            }
+            throw ex;
+        }
 
-        String token = jwtService.generateToken(user.getId(), user.getEmail(), user.getName());
+        String token = jwtService.generateToken(user.getId(), user.getSessionVersion());
         return new AuthResponse(true, token, toSummary(user), "Account created successfully.");
     }
 
+    @org.springframework.transaction.annotation.Transactional
     public Map<String, Object> forgotPassword(ForgotPasswordRequest req) {
         String email = normalizeEmail(req.email());
-        enforceResendCooldown(email);
         issueAndSendOtp(email);
 
         return Map.of(
                 "success", true,
-                "message", "OTP has been sent to your registered email address.",
+                "message", "If the address is registered, a verification code will be sent.",
                 "expiresInSeconds", OTP_EXPIRY_MS / 1000,
                 "resendCooldownSeconds", RESEND_COOLDOWN_MS / 1000
         );
     }
 
+    @org.springframework.transaction.annotation.Transactional
     public Map<String, Object> resendOtp(ResendOtpRequest req) {
         String email = normalizeEmail(req.email());
-        enforceResendCooldown(email);
         issueAndSendOtp(email);
 
         return Map.of(
                 "success", true,
-                "message", "OTP has been sent to your registered email address.",
+                "message", "If the address is registered, a verification code will be sent.",
                 "expiresInSeconds", OTP_EXPIRY_MS / 1000,
                 "resendCooldownSeconds", RESEND_COOLDOWN_MS / 1000
         );
     }
 
+    @org.springframework.transaction.annotation.Transactional(noRollbackFor = ResponseStatusException.class)
     public Map<String, Object> verifyOtp(VerifyOtpRequest req) {
         String email = normalizeEmail(req.email());
         String otp = req.otp() == null ? "" : req.otp().trim();
 
-        User user = userRepository.findByEmailIgnoreCase(email)
+        User user = userRepository.lockByEmail(email)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid or expired verification code."));
 
         if (user.getOtpHash() == null || user.isOtpUsed()) {
@@ -178,6 +178,7 @@ public class AuthService {
         );
     }
 
+    @org.springframework.transaction.annotation.Transactional
     public Map<String, Object> resetPassword(ResetPasswordRequest req) {
         String email = normalizeEmail(req.email());
         if (!req.newPassword().equals(req.confirmPassword())) {
@@ -188,7 +189,7 @@ public class AuthService {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, pwError);
         }
 
-        User user = userRepository.findByEmailIgnoreCase(email)
+        User user = userRepository.lockByEmail(email)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid or expired password reset session."));
 
         String providedHash = sha256Hex(req.resetToken());
@@ -200,7 +201,7 @@ public class AuthService {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Password reset authorization is invalid or expired. Please request a new OTP.");
         }
 
-        user.setPasswordHash(passwordEncoder.encode(req.newPassword()));
+        replacePassword(user, req.newPassword());
         user.setOtpHash(null);
         user.setOtpExpiresAt(null);
         user.setOtpUsed(false);
@@ -221,35 +222,23 @@ public class AuthService {
         return toSummary(user);
     }
 
-    private void enforceResendCooldown(String email) {
-        Long lastSent = cooldownTracker.get(email);
-        long now = System.currentTimeMillis();
-        if (lastSent != null && (now - lastSent) < RESEND_COOLDOWN_MS) {
-            long waitSec = (RESEND_COOLDOWN_MS - (now - lastSent) + 999L) / 1000L;
-            throw new ResponseStatusException(
-                    HttpStatus.TOO_MANY_REQUESTS,
-                    "Please wait " + waitSec + " seconds before requesting another verification code."
-            );
-        }
-    }
-
     private void issueAndSendOtp(String email) {
-        User user = userRepository.findByEmailIgnoreCase(email)
-                .orElseThrow(() -> new ResponseStatusException(
-                        HttpStatus.NOT_FOUND,
-                        "No registered account found for this email address. Please create an account first."
-                ));
-
-        emailService.ensureSmtpConfigured();
+        User user = userRepository.lockByEmail(email).orElse(null);
+        if (user == null || user.getLastOtpSentAt() != null
+                && System.currentTimeMillis() - user.getLastOtpSentAt() < RESEND_COOLDOWN_MS) return;
 
         int code = 100000 + secureRandom.nextInt(900000);
         String otp = String.valueOf(code);
 
         // Send email first so failed SMTP delivery does not invalidate previous valid state or lock cooldown
-        emailService.sendOtpEmail(user.getEmail(), otp, user.getName());
+        try {
+            emailService.sendOtpEmail(user.getEmail(), otp, user.getName());
+        } catch (ResponseStatusException deliveryFailure) {
+            // The mail service logs delivery failures. The public response stays generic.
+            return;
+        }
 
         long now = System.currentTimeMillis();
-        cooldownTracker.put(email, now);
 
         user.setOtpHash(passwordEncoder.encode(otp));
         user.setOtpExpiresAt(now + OTP_EXPIRY_MS);
@@ -261,16 +250,71 @@ public class AuthService {
         userRepository.save(user);
     }
 
+    @org.springframework.transaction.annotation.Transactional
+    public void logout(String email) {
+        userRepository.lockByEmail(email).ifPresent(User::revokeSessions);
+    }
+
+    @org.springframework.transaction.annotation.Transactional
+    public void changePassword(String email, PasswordChangeRequest req) {
+        User user = userRepository.lockByEmail(email).orElseThrow();
+        String validationError = validatePasswordPolicy(req.newPassword());
+        if (validationError != null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, validationError);
+        if (!req.newPassword().equals(req.confirmPassword())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Passwords must match.");
+        }
+        if (req.currentPassword().getBytes(StandardCharsets.UTF_8).length > 72
+                || !passwordEncoder.matches(req.currentPassword(), user.getPasswordHash())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Current password is incorrect.");
+        }
+        replacePassword(user, req.newPassword());
+        user.setOtpHash(null);
+        user.setResetTokenHash(null);
+    }
+
+    private void replacePassword(User user, String password) {
+        user.setPasswordHash(passwordEncoder.encode(password));
+        user.revokeSessions();
+    }
+
+    private boolean requiresDemoPasswordReset(User user) {
+        if (user.getSessionVersion() != 0) return false;
+        return ("user-1".equals(user.getId()) && "alex.morgan@email.com".equalsIgnoreCase(user.getEmail()))
+                || ("user-2".equals(user.getId()) && "demo@shopora.com".equalsIgnoreCase(user.getEmail()));
+    }
+
+    @org.springframework.transaction.annotation.Transactional
+    public UserSummary updateContact(String email, ContactUpdate update, boolean customersOnly) {
+        User user = userRepository.lockByEmail(email)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Account not found."));
+        if (customersOnly && user.getRole() != User.Role.ROLE_CUSTOMER) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Customer not found.");
+        }
+        String phone = update.phone().strip();
+        validatePhone(phone);
+        user.setPhone(phone);
+        user.setName(update.name().strip());
+        return toSummary(user);
+    }
+
+    private void validatePhone(String phone) {
+        int digits = phone.replaceAll("[^0-9]", "").length();
+        if (digits < 7 || digits > 15) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Enter a valid phone number.");
+        }
+    }
+
     private String normalizeEmail(String email) {
-        return email == null ? "" : email.trim().toLowerCase();
+        return email == null ? "" : email.trim().toLowerCase(java.util.Locale.ROOT);
     }
 
     private UserSummary toSummary(User u) {
-        return new UserSummary(u.getId(), u.getName(), u.getEmail(), u.getPhone());
+        return new UserSummary(u.getId(), u.getName(), u.getEmail(), u.getPhone(), u.getRole().name());
     }
 
-    private String validatePasswordPolicy(String password) {
+    public String validatePasswordPolicy(String password) {
         if (password == null || password.length() < 8) return "Password must be at least 8 characters long.";
+        if (password.getBytes(StandardCharsets.UTF_8).length > 72) return "Password exceeds the 72-byte limit.";
         if (!password.matches(".*[A-Z].*")) return "Password must contain at least one uppercase letter.";
         if (!password.matches(".*[a-z].*")) return "Password must contain at least one lowercase letter.";
         if (!password.matches(".*[0-9].*")) return "Password must contain at least one number.";
